@@ -72,11 +72,9 @@ class CRD(SimulationModule):
 
         FluidRegistry = world.SimulationStateRegistry.GetState("Fluid").FLUID_REGISTRY
 
-
-
-        print(FluidRegistry.valves["CRD-FCV-2A"].get_flow_gpm(), " FCV Flow")
-        print(FluidRegistry.nodes["CRD_Discharge"].get_pressure_psig(), " CRD Discharge press")
-        print(FluidRegistry.nodes["CRD_Suction"].get_pressure_psig(), " CRD Suction press")
+        #print(FluidRegistry.valves["CRD-FCV-2A"].get_flow_gpm(), " FCV Flow")
+        #print(FluidRegistry.nodes["CRD_Discharge"].get_pressure_psig(), " CRD Discharge press")
+        #print(FluidRegistry.nodes["CRD_Suction"].get_pressure_psig(), " CRD Suction press")
     
 
         if self.CRD_HS_P1A.get_field_by_id(0).value == 0:
