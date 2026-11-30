@@ -1,6 +1,13 @@
 import math
 import random
 from server.simulation.simulation import SimulationModule, SimulationContext, TickContext, SimulationModuleData
+from server import devices
+import numpy as np
+
+class Gauge(devices.DeviceBase):
+    def __init__(self, name: str):
+        super().__init__(device_type="Gauge",name=name)
+        self._fields = [devices.DeviceField("Value",0,np.double(0))]
 
 # this reactor sim was written with AI until we have mak's nuclear sim
 # yes it is modified by me (watchful) to behave correctly and accurately
@@ -150,6 +157,10 @@ class Reactor(SimulationModule):
                 else:
                     row_list.append(0)
             self.State.reactor_matrix.append(row_list)
+
+        self.SRM_A_LEVEL = Gauge("SRM_A_LEVEL")
+
+        devices.REGISTRY.add_device(self.SRM_A_LEVEL)
             
         self.State.SRMA = SRMDetector(self.State.reactor_matrix[3][3], target_slice=6)
 
@@ -224,5 +235,7 @@ class Reactor(SimulationModule):
                 if assembly != 0:
                     for z in range(self.State.num_slices):
                         assembly[z].neutron_population = max(0.0, assembly[z].neutron_population + delta_n_matrix[r][c][z])
+
+        self.SRM_A_LEVEL.set_field_value(0,np.double(math.log10(self.State.SRMA.GetFlux())))
 
         world.SimulationStateRegistry.SetState("reactor",self.State) #unsure if required
