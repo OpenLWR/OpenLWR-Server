@@ -7,6 +7,7 @@ import server.protocols.common_pb2 as common_proto
 import server.protocols.rec_pb2 as rec_proto
 import server.protocols.ubc_pb2 as ubc_proto
 import server.protocols.uec_pb2 as uec_proto
+import server.protocols.player_pb2 as ext_player_proto
 from server.communication.rec_communication import RecCommunication,RecStatus
 from server.communication.ubc_communication import UbcCommunication
 import config
@@ -96,6 +97,11 @@ class SessionManager:
                 if ubc_id in self.UnregisteredUbcSessions:
                     unreg = self.UnregisteredUbcSessions.pop(ubc_id)
                     ClientSession.UbcSession = UbcConnection(ubc_id, ClientSession.RecSession.MinorVersion, SessionState.Active, unreg.Address)
+
+                uec_id = recmessage.register_session.uec_session_id
+                if uec_id in self.UnregisteredUecSessions:
+                    unreg = self.UnregisteredUecSessions.pop(uec_id)
+                    ClientSession.UecSession = UecConnection(uec_id, ClientSession.RecSession.MinorVersion, SessionState.Active, unreg.Address)
 
             case rec_proto.RECMessageType.REC_SERVER_INFO_REQUEST: #no registration required
                 player_count = 0
@@ -226,14 +232,14 @@ class SessionManager:
             client.Send(ubc_communication.CreateMessage(client.SessionId, tick_context.TickIndex, payloads))
 
     def ProcessDataUEC(self, data, address):
-        print("ProcessDataUEC", data)
         Session = self.SessionRegistry.FindByUecId(data.session_id)
         if Session == None:
             print(f"> Client specified a session Id {data.session_id} on UEC while no such session exists")
             return
         match data.event_type:
             case 0x00000100:
-                print("player move")
+                move = ext_player_proto.UECPlayerMove.FromString(data.payload)
+                print(f"player move from {data.session_id}: {move}")
         pass
 
     def ProcessHeartbeatUEC(self,Heartbeat,address):
