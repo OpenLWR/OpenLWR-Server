@@ -6,6 +6,7 @@ import google.protobuf.any as any
 import server.protocols.common_pb2 as common_proto
 import server.protocols.rec_pb2 as rec_proto
 import server.protocols.ubc_pb2 as ubc_proto
+import server.protocols.uec_pb2 as uec_proto
 from server.communication.rec_communication import RecCommunication,RecStatus
 from server.communication.ubc_communication import UbcCommunication
 import config
@@ -21,9 +22,12 @@ class SessionManager:
     def __init__(self,ip:str,port:int):
         self.SessionRegistry = SessionRegistry()
         self.UnregisteredUbcSessions = {}
+        self.UnregisteredUecSessions = {}
         self.SocketRec = socket.socket(socket.AF_INET,socket.SOCK_STREAM)
         self.SocketUbc = socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        self.SocketUec = socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.SocketUbc.bind((ip,port))
+        self.SocketUec.bind((ip,port+2))
         
         self.SocketRec.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER, struct.pack('ii',1,config.config["rec_linger"]))
 
@@ -221,6 +225,78 @@ class SessionManager:
         for client in clients:
             client.Send(ubc_communication.CreateMessage(client.SessionId, tick_context.TickIndex, payloads))
 
+    def ProcessDataUEC(self, data, address):
+        print("ProcessDataUEC", data)
+        Session = self.SessionRegistry.FindByUecId(data.session_id)
+        if Session == None:
+            print(f"> Client specified a session Id {data.session_id} on UEC while no such session exists")
+            return
+        match data.event_type:
+            case 0x00000100:
+                print("player move")
+        pass
+
+    def ProcessHeartbeatUEC(self,Heartbeat,address):
+        DisconnectUEC = False
+
+        #add response time
+        Heartbeat.response_timestamp = int(time.time() * 1000) # *1000 for miliseconds
+
+        if Heartbeat.session_id == 0:
+            existing = None
+            for ses_id, unreg in self.UnregisteredUecSessions.items():
+                if unreg.Address == address:
+                    existing = unreg
+                    break
+            
+            if existing:
+                
+                if DisconnectUEC:
+                    self.UnregisteredUecSessions.pop(ses_id)
+                    return
+
+                existing.LastHeartbeatTime = time.time()
+                Heartbeat.session_id = existing.SessionId
+            else:
+
+                if DisconnectUEC:
+                    return
+
+                new_id = self.counter_sessionid
+                self.counter_sessionid += 1
+                self.UnregisteredUecSessions[new_id] = UnregisteredConnection(address, new_id)
+                Heartbeat.session_id = new_id
+                
+            any_msg = any.Any()
+            any_msg.Pack(Heartbeat)
+
+            self.SocketUec.sendto(any_msg.SerializeToString(),address)
+        else:
+            if Heartbeat.session_id in self.UnregisteredUecSessions:
+                self.UnregisteredUecSessions[Heartbeat.session_id].LastHeartbeatTime = time.time()
+
+                any_msg = any.Any()
+                any_msg.Pack(Heartbeat)
+
+                self.SocketUec.sendto(any_msg.SerializeToString(),address)
+                return
+
+            Session = self.SessionRegistry.FindByUecId(Heartbeat.session_id)
+            if Session == None:
+                print(f"> Client specified a session Id {Heartbeat.session_id} on UEC while no such session exists")
+            else:
+                
+                if DisconnectUEC:
+                    self.SessionRegistry.Remove(Session.RecSession.SessionId)
+                    return
+                
+                Session.UecSession.LastHeartbeatTime = time.time()
+
+                any_msg = any.Any()
+                any_msg.Pack(Heartbeat)
+
+                Session.UecSession.Send(any_msg)
+        
     def Process(self):
         #REC
         conn, addr = self.SocketRec.accept()
@@ -261,6 +337,20 @@ class SessionManager:
     def ProcessUBC(self):
         data,addr = self.SocketUbc.recvfrom(1024)
         self.ProcessDataUBC(data,addr)
+        
+    def ProcessUEC(self):
+        data,addr = self.SocketUec.recvfrom(1024)
+        anymsg = any.Any.FromString(data)
+        print(anymsg.TypeName())
+        hb = common_proto.Heartbeat()
+        if anymsg.Unpack(hb):
+            self.ProcessHeartbeatUEC(hb,addr)
+            return
+            
+        uecmsg = uec_proto.UECMessage()
+        if anymsg.Unpack(uecmsg):
+            self.ProcessDataUEC(uecmsg, addr)
+            return
 
     def Process_NoYield(self):
 
@@ -295,6 +385,7 @@ class SessionManager:
 
         self.SocketRec.close()
         self.SocketUbc.close()
+        self.SocketUec.close()
 
 class SessionState(Enum):
     Connecting = 0,
@@ -333,6 +424,13 @@ class UbcConnection(Connection):
 
     def Send(self,message):
         SESSION_MANAGER.SocketUbc.sendto(message.SerializeToString(),self.ClientAddress)
+
+class UecConnection(Connection):
+    def __init__(self,SessionId:np.uint32,MinorVersion:np.uint32,State:SessionState,ClientAddress:tuple):
+        super().__init__(SessionId,MinorVersion,State,ClientAddress)
+
+    def Send(self,message):
+        SESSION_MANAGER.SocketUec.sendto(message.SerializeToString(),self.ClientAddress)
 
 class RecConnection(Connection): 
     def __init__(self,Client,SessionId:np.uint32=-1,MinorVersion:np.uint32=-1,State:SessionState=SessionState.Connecting,ClientAddress:tuple=None):
@@ -411,6 +509,12 @@ class SessionRegistry:
         for ses_id in self.sessions:
             ses = self.sessions[ses_id]
             if ses.UbcSession and ses.UbcSession.SessionId == ubc_id:
+                return ses
+        return None
+    def FindByUecId(self, ubc_id: int):
+        for ses_id in self.sessions:
+            ses = self.sessions[ses_id]
+            if ses.UecSession and ses.UecSession.SessionId == ubc_id:
                 return ses
         return None
             
