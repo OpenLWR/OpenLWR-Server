@@ -1,57 +1,9 @@
 from server.simulation import simulation
 from server import devices
+from simulation.device_types import Pushbutton, DeviceFCD, DeviceRodSelect, Indicator
 from enum import Enum
 from simulation.columbia.reactor import FuelAssembly
 import json
-
-
-class Pushbutton(devices.DeviceBase):
-    def __init__(self, name: str,start_position: bool):
-        super().__init__(device_type="Pushbutton",name=name)
-        self._fields = [devices.DeviceField("Pushed",0,start_position)]
-
-    def on_interaction(self, interaction_id, interaction_type, data):
-        value = getattr(data,data.WhichOneof("data"))
-        self.set_field_value(data.field,value)
-        print(value)
-
-        return (True, "")
-
-class Indicator(devices.DeviceBase):
-    def __init__(self, name: str):
-        super().__init__(device_type="Indicator",name=name)
-        self._fields = [devices.DeviceField("Lit",0,False)]
-
-class DeviceRodSelect(devices.DeviceBase):
-    def __init__(self, name: str,):
-        super().__init__(device_type="RodSelect",name=name)
-        self._fields = [devices.DeviceField("Rod",0,""),devices.DeviceField("Power",0,True)]
-    
-    def on_interaction(self, interaction_id, interaction_type, data):
-        value = getattr(data,data.WhichOneof("data"))
-        self.set_field_value(data.field,value)
-
-        #TODO: some kind of checking to make sure the client didnt send a invalid rod select
-    
-        return (True, "")
-
-class DeviceFCD(devices.DeviceBase):
-    def __init__(self, name:str):
-        super().__init__(device_type="FullCoreDisplay",name=name)
-        self._fields = [
-            devices.DeviceField("Power",0,True),
-            devices.DeviceField("Fault",1,True),
-            devices.DeviceField("Scram",2,""),
-            devices.DeviceField("Accumulator",3,""),
-            devices.DeviceField("AccumulatorAck",4,""),
-            devices.DeviceField("FullIn",5,""),
-            devices.DeviceField("FullOut",6,""),
-            devices.DeviceField("Drift",7,""),
-            devices.DeviceField("Select",8,""),
-        ]
-
-    def on_interaction(self, interaction_id, interaction_type, data):
-       return (False, "No interactions permitted on this device")
 
 class RPIS(simulation.SimulationModule):
     def __init__(self):

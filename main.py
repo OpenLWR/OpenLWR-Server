@@ -6,6 +6,7 @@ from server.example import simulation_module
 from simulation.columbia.reactor import Reactor
 from simulation.columbia.rdcs_rpis import RPIS
 from simulation.columbia.fluid import FluidTest as Fluid
+from simulation.columbia.electrical.electrical_ac import ElectricalSystem
 from simulation.columbia.crd import CRD
 
 simulation_context = None
@@ -20,6 +21,7 @@ def main():
     simulation_context = simulation.SimulationContext()
     simulation_context.OnTick.on_changed += session_mgr.BroadcastUBC
     #simulation_context.AddModule(simulation_module.BlinkenLights())
+    simulation_context.AddModule(ElectricalSystem())
     simulation_context.AddModule(Reactor())
     simulation_context.AddModule(RPIS())
     simulation_context.AddModule(Fluid())

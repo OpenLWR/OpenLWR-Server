@@ -1,118 +1,434 @@
-# WIP by watchful
-# pain
-
+from collections import deque
 from server.simulation import simulation
 from server import devices
-from enum import Enum
+from simulation.device_types import Indicator, SBMBreaker, SBMSelector, Gauge
+import typing
+import numpy as np
+
 
 class ElectricalLoad:
-    def __init__(self):
-        pass
+    def __init__(self, load_watts: float = 0.0, voltage: float = 0.0, power_factor: float = 1.0):
+        self._load_watts: float = load_watts
+        self._voltage: float = voltage
+        self._power_factor: float = power_factor
+
+    def GetRealPower(self) -> float:
+        return self._load_watts
+
+    def GetApparentPower(self) -> float:
+        pf = self._power_factor if self._power_factor > 0 else 1.0
+        return self._load_watts / pf
+
 
 class ElectricalConductor:
-    _voltage:0
-    _loads:list
-    def __init__(self):
-        pass
+    def __init__(self, voltage: float = 0.0, resistance: float = 1.0, phase: float = 0.0, phases: int = 1):
+        self._voltage: float = voltage
+        self._current_amps: float = 0.0
+        self._previous_amps:float = 0.0
+        self._resistance: float = resistance
+        self._frequency: float = 60.0
+        self._phase: float = phase
+        self._phases: int = phases
+        self._direct_loads: list[ElectricalLoad] = []
+        self._tick_loads: set[ElectricalLoad] = set()
+        self._conductors: list[typing.Self] = []
+        self._source: typing.Self | None = None
+        self._feeders: set[typing.Self] = set()
+        self._connectedBreakers: list["Breaker"] = []
+        
 
-    def GetPower(self): #total power
-        pass
+    def ResetState(self) -> None:
+        self._source = None
+        self._feeders.clear()
+        self._tick_loads.clear()
+        self._voltage = 0.0
+        self._frequency = 0.0
+        self._phase = 0.0
+        self._previous_amps = self._current_amps
+        self._current_amps = 0.0
 
-    def GetRealPower(self):
-        pass
+    def AddDirectLoad(self, load: ElectricalLoad) -> None:
+        if load not in self._direct_loads:
+            self._direct_loads.append(load)
 
-    def GetReactivePower(self):
-        pass
+    def AddTickLoad(self, load: ElectricalLoad) -> None:
+        self._tick_loads.add(load)
 
-    def GetCurrent(self):
-        pass
+    def GetAllLoads(self) -> set[ElectricalLoad]:
+        return set(self._direct_loads) | self._tick_loads
 
-    def GetLoads(self):
-        pass
+    def GetRealPower(self) -> float:
+        return sum(load.GetRealPower() for load in self.GetAllLoads())
 
-    def GetVoltage(self):
-        pass
+    def GetApparentPower(self) -> float:
+        return sum(load.GetApparentPower() for load in self.GetAllLoads())
 
-    def GetLoads(self):
-        return self._loads
+    def GetReactivePower(self) -> float:
+        apparent = self.GetApparentPower()
+        real = self.GetRealPower()
+        return max(0.0, apparent ** 2 - real ** 2) ** 0.5
 
-    def AddLoad(self,load:ElectricalLoad):
-        pass
+    def GetPower(self) -> float:
+        return self.GetApparentPower()
 
-    def AddBus(self,bus:Bus):
-        pass
+    def GetCurrent(self) -> float:
+        return self._current_amps
+
+    def CalculateCurrent(self, load_scale: float = 1.0) -> float:
+        if not self._feeders or self._voltage <= 0:
+            self._current_amps = 0.0
+            return self._current_amps
+
+        apparent_va = self.GetApparentPower() * load_scale
+        if self._phases == 3:
+            self._current_amps = apparent_va / (1.7320508075688772 * self._voltage)
+        else:
+            self._current_amps = apparent_va / self._voltage
+        return self._current_amps
+
+    def GetVoltage(self) -> float:
+        return self._voltage
+
+    def GetLoads(self) -> list[ElectricalLoad]:
+        return list(self.GetAllLoads())
+
+    def GetEnergizedBy(self) -> typing.Self | None:
+        return self._source
+
+    def AddLoad(self, load: ElectricalLoad) -> None:
+        self.AddDirectLoad(load)
+
+    def AddConductor(self, conductor: typing.Self) -> None:
+        if conductor not in self._conductors:
+            self._conductors.append(conductor)
+
+    def GetPhase(self,delta:float = 0.0) -> float:
+        return self._phase
 
 
 class Source(ElectricalConductor):
-    def __init__(self):
-        pass
+    def __init__(self, voltage: float = 0.0, resistance:float = 1.0, phase: float = 0.0, phases: int = 1):
+        super().__init__(voltage=voltage, resistance=resistance, phase=phase, phases=phases)
+
+    def ResetState(self) -> None: #Override to allow something else to set voltage/frequency/etc
+        self._source = None
+        self._feeders.clear()
+        self._tick_loads.clear()
+        self._current_amps = 0.0
+
+    def GetPhase(self,delta:float = 0.0) -> float: #Override GetPhase to generate the phase angle based on the frequency
+        return (self._phase + self._frequency * 360.0 * delta) % 360.0
 
 
 class Bus(ElectricalConductor):
-    def __init__(self):
+    def __init__(self, voltage: float = 0.0, resistance:float = 1.0, phase: float = 0.0, phases: int = 1):
+            super().__init__(voltage=voltage, resistance=resistance, phase=phase, phases=phases)
+
+class Transformer(ElectricalConductor):
+    def __init__(self, voltage: float = 0.0, resistance:float = 1.0, phase: float = 0.0, phases: int = 1, ratio: float = 1.0 ):
+        super().__init__(voltage=voltage, resistance=resistance, phase=phase, phases=phases)
+        self._ratio:float = ratio
+
+    def GetVoltage(self): #returns secondary voltage, self._voltage is primary voltage 
+        return self._ratio*self._voltage
+
+
+# A line and load side is defined but power can flow either way
+class Breaker:
+    def __init__(
+        self,
+        line_side: ElectricalConductor | typing.Self | None = None,
+        load_side: ElectricalConductor | ElectricalLoad | typing.Self | None = None,
+        closed: bool = False,
+    ):
+        self._closed: bool = closed
+        self._line_side = line_side
+        self._load_side = load_side
+
+    def IsClosed(self) -> bool:
+        return self._closed
+
+    def GetConnections(self):
+        breaker = self
+
+        while True:
+            if breaker.IsLoadSideBreaker():
+                breaker = breaker._load_side
+            else:
+                load = breaker._load_side
+                break
+
+        while True:
+            if breaker.IsLineSideBreaker():
+                breaker = breaker._line_side
+            else:
+                return breaker._line_side, load
+
+    def IsAllClosed(self) -> bool:
+        """Returns true if all breakers in series are closed"""
+        breaker = self
+
+        while True:
+            if breaker.IsLineSideBreaker():
+                breaker = breaker._line_side
+            else:
+                break
+
+        while True:
+            if not breaker.IsClosed():
+                return False
+
+            if breaker.IsLoadSideBreaker():
+                breaker = breaker._load_side
+            else:
+                break
+
+        return True
+
+    def IsLineSideConductor(self) -> bool:
+        """Returns true if line side of breaker is a conductor"""
+        return isinstance(self._line_side, ElectricalConductor)
+
+    def IsLineSideBreaker(self) -> bool:
+        """Returns true if line side of breaker is a breaker"""
+        return isinstance(self._line_side, Breaker)
+
+    def IsLoadSideConductor(self) -> bool:
+        """Returns true if load side of breaker is a conductor"""
+        return isinstance(self._load_side, ElectricalConductor)
+
+    def IsLoadSideBreaker(self) -> bool:
+        """Returns true if load side of breaker is a breaker"""
+        return isinstance(self._load_side, Breaker)
+
+    def IsLoadSideLoad(self) -> bool:
+        """Returns true if load side of breaker is a load"""
+        return isinstance(self._load_side, ElectricalLoad)
+
+    def Auxiliary(self,delta:float): #Is executed every tick
         pass
 
-class Breaker:
-    def __init__(self):
-        pass
 
 class DHPBreaker(Breaker):
-    def __init__(self):
-        pass
+    def __init__(self, line_side=None, load_side=None, closed: bool = False, control_switch:SBMBreaker|SBMSelector = None, lamp_open:Indicator = None, lamp_closed:Indicator = None):
+        super().__init__(line_side=line_side, load_side=load_side, closed=closed)
+        self._control_power_voltage_close = 120
+        self._control_power_voltage_trip = 120
+        self._control_power_undervoltage = 105
 
+        self._charged = False
+        self._charging_time_length = 5 # seconds
+        self._charging_time = -1
 
+        self._anti_pump = False #switch in CLOSE while the breaker is not ready to close
+        self._control_switch = control_switch
+        self._lamp_open = lamp_open
+        self._lamp_closed = lamp_closed
 
+        self._trip_coil_failure = False
 
-#TODO: define devices elsewhere
-class SBMBreaker(devices.DeviceBase):
-    def __init__(self, name: str):
-        super().__init__(device_type="SBMBreaker",name=name)
-        self._fields = [devices.DeviceField("Position",0,1),devices.DeviceField("Flag",1,1)]
+    def CloseElectrically(self):
+        if self._control_power_voltage_close > self._control_power_undervoltage and self._charged == True and self._closed == False:
+            self._closed = True
+            self._charged = False
 
-    def on_interaction(self, interaction_id, interaction_type, data):
-        value = getattr(data,data.WhichOneof("data"))
+    def TripElectrically(self):
+        if self._control_power_voltage_trip > self._control_power_undervoltage and self._closed == True and self._trip_coil_failure == False:
+            self._closed = False
 
-        if data.field == 0 and value > 2 or value < 0: return (False, "Invalid switch position")
+    def CreateControls(self,name:str):
+        #Create typical switches and indicators
+        switch = SBMBreaker(name,2,2)
+        devices.REGISTRY.add_device(switch)
+        self._control_switch = switch
+        lc = Indicator(name+"Closed")
+        devices.REGISTRY.add_device(lc)
+        self._lamp_closed = lc
+        lo = Indicator(name+"Open")
+        devices.REGISTRY.add_device(lo)
+        self._lamp_open = lo
 
-        self.set_field_value(data.field,value)
+    def Auxiliary(self,delta:float):
+        if self._control_power_voltage_close > self._control_power_undervoltage and self._closed == False and self._charged == False:
+            if self._charging_time == -1:
+                self._charging_time = self._charging_time_length - delta
+            elif self._charging_time > 0:
+                self._charging_time -= delta
+            else:
+                self._charging_time = -1
+                self._charged = True
 
-        if self.get_field_by_id(0).value == 0: #switch flag
-            self.set_field_value(1,0)
-        elif self.get_field_by_id(0).value == 2:
-            self.set_field_value(1,1)
+        if self._control_switch != None:
+            if self._control_switch.get_field_by_id(0).value == 0:
+                self.TripElectrically() #Pull to lock
 
-        return (True, "")
-    
-class Indicator(devices.DeviceBase):
-    def __init__(self, name: str):
-        super().__init__(device_type="Indicator",name=name)
-        self._fields = [devices.DeviceField("Lit",0,False)]
+            if self._control_switch.get_field_by_id(0).value == 1:
+                self.TripElectrically()
+
+            if self._control_switch.get_field_by_id(0).value == 3:
+                if self._charged == False or self._closed == True:
+                    self._anti_pump = True
+
+                if self._anti_pump == False:
+                    self.CloseElectrically()
+            else:
+                self._anti_pump = False
+
+        if self._lamp_open != None:
+            self._lamp_open.set_field_value(0,self._closed == False and self._control_power_voltage_trip > self._control_power_undervoltage)
+
+        if self._lamp_closed != None:
+            self._lamp_closed.set_field_value(0,self._closed == True and self._control_power_voltage_trip > self._control_power_undervoltage and self._trip_coil_failure == False) #closed lamp acts as indicator to health of trip coil
+
+class Connection(Breaker):
+    """Permenant connection"""
+    def __init__(self, line_side=None, load_side=None):
+        super().__init__(line_side=line_side, load_side=load_side, closed=True)
+
+    def IsClosed(self) -> bool:
+        return True
 
 class ElectricalSystem(simulation.SimulationModule):
-    _sources:list[Source]
     def __init__(self):
         super().__init__()
-        self.Buses = {}
-        self.Breakers = {}
+        self.Conductors: dict[str, ElectricalConductor] = {}
+        self.Breakers: dict[str, Breaker] = {}
 
-        self.Sources["ashe250"] = Source()
+        self.Conductors["ashe250"] = Source(4160,0.0040)
+        self.Conductors["1"] = Bus(4160,0.0040)
+        self.Conductors["2"] = Bus(4160,0.0040)
 
-        self.Buses["sm1"] = Bus()
+        self.Conductors["dg1"] = Source(4160,0)
+        self.Conductors["7"] = Bus(4160)
 
-        self.DG_1 = SBMBreaker("DG_1")
-        self.DG_1_Off = Indicator("DG_1_Off")
-        self.DG_1_On = Indicator("DG_1_On")
-        devices.REGISTRY.add_device(self.DG_1)
-        devices.REGISTRY.add_device(self.DG_1_Off)
-        devices.REGISTRY.add_device(self.DG_1_On)
-        self.EngineState = False
+        self.Conductors["71"] = Bus(480,0.0040)
 
-    def OnTick(self,world:simulation.SimulationContext,ctx:simulation.TickContext):
+        self.Breakers["CB-S1"] = DHPBreaker(self.Conductors["ashe250"],self.Conductors["1"],True)
+        self.Breakers["CB-S2"] = DHPBreaker(self.Conductors["ashe250"],self.Conductors["2"],True)
 
-        for source in self.Sources.items():
-            #everything is considered a load
-            #send voltage to every load (including actual motors/etc, motors can then reference their own voltage)
-            #yes
+        brk_1 = DHPBreaker(line_side=self.Conductors["1"], load_side=None, closed=True)
+        brk_2 = DHPBreaker(line_side=brk_1, load_side=self.Conductors["7"], closed=True)
+        brk_1._load_side = brk_2
 
-            #source.
-            pass
+        self.Breakers["CB-1-7"] = brk_1
+        self.Breakers["CB-7-1"] = brk_2
+
+        brk_1 = DHPBreaker(line_side=self.Conductors["dg1"], load_side=None, closed=False)
+        brk_2 = DHPBreaker(line_side=brk_1, load_side=self.Conductors["7"], closed=False)
+        brk_1._load_side = brk_2
+        
+        self.Breakers["CB-DG17"] = brk_1
+        self.Breakers["CB-7DG1"] = brk_2
+
+        self.Conductors["TR-7-71"] = Transformer(4160, 0, ratio=0.115384615) #4160 to 480
+
+        self.Breakers["CB-7-71"] = DHPBreaker(self.Conductors["7"],self.Conductors["TR-7-71"],True)
+        self.Breakers["TR-7-71Output"] = Connection(self.Conductors["TR-7-71"],self.Conductors["71"])
+
+        self.Breakers["CB-1-2"] = DHPBreaker(self.Conductors["1"],self.Conductors["2"],False)
+
+        self.COND_P_1A = ElectricalLoad(3600000,4160,1)
+
+        self.Breakers["COND-CB-1A"] = DHPBreaker(self.Conductors["1"],self.COND_P_1A,False)
+
+        self.Breakers["CB-S1"].CreateControls("CB-S1")
+        self.Breakers["CB-1-7"].CreateControls("CB-1-7")
+        self.Breakers["CB-7-1"].CreateControls("CB-7-1")
+        self.Breakers["CB-DG17"].CreateControls("CB-DG17")
+        self.Breakers["CB-7DG1"].CreateControls("CB-7DG1")
+        self.Breakers["CB-7-71"].CreateControls("CB-7-71")
+
+        self.SM7_Voltage = Gauge("SM7_Voltage")
+
+    def GetConnectedBreakers(self, conductor: ElectricalConductor) -> list[Breaker]:
+        return [
+            breaker
+            for breaker in self.Breakers.values()
+            if breaker._load_side is conductor or breaker._line_side is conductor
+        ]
+
+    def OtherEnd(
+        self, breaker: Breaker, current_conductor: ElectricalConductor
+    ) -> ElectricalConductor | None:
+        line, load = breaker.GetConnections()
+        if line is current_conductor and isinstance(load, ElectricalConductor):
+            return load
+        if load is current_conductor and isinstance(line, ElectricalConductor):
+            return line
+        return None
+
+    def GetSources(self) -> list[Source]:
+        return [c for c in self.Conductors.values() if isinstance(c, Source)]
+
+    def OnTick(self, world: simulation.SimulationContext, ctx: simulation.TickContext):
+        for conductor in self.Conductors.values():
+            conductor.ResetState()
+
+        # 2. Seed BFS from all sources inside self.Conductors;
+        #    build a spanning tree (depth + parent) to prevent loops and double-counting
+        depth: dict[ElectricalConductor, int] = {}
+        parent: dict[ElectricalConductor, ElectricalConductor | None] = {}
+        queue: deque[ElectricalConductor] = deque()
+
+        for conductor in self.Conductors.values():
+            if isinstance(conductor, Source):
+                conductor._source = conductor
+                conductor._feeders.add(conductor)
+                depth[conductor] = 0
+                parent[conductor] = None
+                queue.append(conductor)
+
+        while queue:
+            current = queue.popleft()
+            for breaker in self.GetConnectedBreakers(current):
+                if not breaker.IsAllClosed():
+                    continue
+
+                neighbor = self.OtherEnd(breaker, current)
+                if neighbor is None:
+                    continue
+
+                # Record every source that can reach this conductor without overwriting _source
+                neighbor._feeders.update(current._feeders)
+                if neighbor._source is None:
+                    neighbor._source = current._source
+                    neighbor._voltage = current.GetVoltage() - (neighbor._previous_amps*current._resistance) #TODO: breaker amps which makes this more accurate
+                    neighbor._phase = current.GetPhase(ctx.Delta)
+                    neighbor._frequency = current._frequency
+                    depth[neighbor] = depth[current] + 1
+                    parent[neighbor] = current
+                    queue.append(neighbor)
+
+        # 3. Attach direct loads on closed load-side breakers to energized conductors
+        for conductor in depth.keys():
+            for breaker in self.GetConnectedBreakers(conductor):
+                if breaker.IsAllClosed() and breaker._line_side is conductor and isinstance(breaker._load_side, ElectricalLoad):
+                    conductor.AddTickLoad(breaker._load_side)
+
+        # 4. Transfer loads from deepest/downstream conductors up to their parent
+        #    in reverse depth order so each load is added at most once per ancestor
+        ordered_nodes = sorted(depth.keys(), key=lambda c: depth[c], reverse=True)
+        for node in ordered_nodes:
+            p = parent[node]
+            if p is not None:
+                for load in node.GetAllLoads():
+                    p.AddTickLoad(load)
+
+        # calculate current
+        for node in ordered_nodes:
+            num_sources = max(1, len(node._feeders))
+            scale = 1.0 / num_sources if isinstance(node, Source) else 1.0
+            node.CalculateCurrent(load_scale=scale)
+
+        for breaker in self.Breakers.values():
+            breaker.Auxiliary(ctx.Delta)
+
+        #print(str(self.Conductors["ashe250"].GetCurrent()) + " TR-S Current")
+        #print(str(self.Conductors["1"].GetVoltage()) + " SM-1 Voltage")
+        #print(str(self.Conductors["1"].GetCurrent()) + " SM-1 Current")
+        #print(str(self.Conductors["2"].GetVoltage()) + " SM-2 Voltage")
+        #print(str(self.Conductors["2"].GetCurrent()) + " SM-2 Current")
+
+        #print(str(self.Conductors["71"].GetVoltage()) + " SL-71 Voltage")
+
+        self.SM7_Voltage.set_field_value(0,np.double(self.Conductors["7"].GetVoltage()))

@@ -1,17 +1,7 @@
 from server.simulation.simulation import SimulationModule, SimulationContext, TickContext, SimulationModuleData
 from server import devices
+from simulation.device_types import Indicator, SBMSelector, AnnunciatorBoard, Pushbutton
 from simulation.columbia.fluid import Pump, Valve, Header
-
-class SBMSelector(devices.DeviceBase):
-    def __init__(self, name: str,start_position: int):
-        super().__init__(device_type="SBMSelector",name=name)
-        self._fields = [devices.DeviceField("Position",0,start_position)]
-
-    def on_interaction(self, interaction_id, interaction_type, data):
-        value = getattr(data,data.WhichOneof("data"))
-        self.set_field_value(data.field,value)
-
-        return (True, "")
 
 class Indicator(devices.DeviceBase):
     def __init__(self, name: str):
@@ -38,6 +28,12 @@ class CRD(SimulationModule):
         devices.REGISTRY.add_device(self.CRD_HS_V3)
         devices.REGISTRY.add_device(self.CRD_V3_OPEN)
         devices.REGISTRY.add_device(self.CRD_V3_CLOSED)
+
+        self.P603_A7 = AnnunciatorBoard("P603_A7",["125VDCLOSS"])
+        self.P603_ACK = Pushbutton("P603_ACK")
+        self.P603_RESET = Pushbutton("P603_RESET")
+
+        devices.REGISTRY.add_device(self.P603_A7)
 
     def OnModulesLoaded(self, world):
         super().OnModulesLoaded(world)
@@ -81,6 +77,23 @@ class CRD(SimulationModule):
             FluidRegistry.get_pump("CRD-P-1A").stop()
         elif self.CRD_HS_P1A.get_field_by_id(0).value  == 2:
             FluidRegistry.get_pump("CRD-P-1A").start()
+
+        if FluidRegistry.get_pump("CRD-P-1A").running == True:
+            self.P603_A7.set_signal_annunciator_by_string("125VDCLOSS",True)
+        else:
+            self.P603_A7.set_signal_annunciator_by_string("125VDCLOSS",False)
+
+        if self.P603_ACK.get_field_by_id(0) == True and self.P603_ACK.Debounce == False:
+            self.P603_A7.ack_all()
+            self.P603_ACK.Debounce = True
+        else:
+            self.P603_ACK.Debounce = False
+
+        if self.P603_RESET.get_field_by_id(0) == True and self.P603_RESET.Debounce == False:
+            self.P603_A7.reset_all()
+            self.P603_RESET.Debounce = True
+        else:
+            self.P603_RESET.Debounce = False
 
         if self.CRD_HS_V3.get_field_by_id(0).value  == 0:
             FluidRegistry.get_valve("CRD-V-3").stroke_shut(delta)
