@@ -7,10 +7,12 @@ import numpy as np
 
 
 class ElectricalLoad:
-    def __init__(self, load_watts: float = 0.0, voltage: float = 0.0, power_factor: float = 1.0):
+    def __init__(self, load_watts: float = 0.0, voltage: float = 0.0,
+                 power_factor: float = 1.0, frequency: float = 0.0):
         self._load_watts: float = load_watts
         self._voltage: float = voltage
         self._power_factor: float = power_factor
+        self._frequency: float = frequency
 
     def GetRealPower(self) -> float:
         return self._load_watts
@@ -18,6 +20,16 @@ class ElectricalLoad:
     def GetApparentPower(self) -> float:
         pf = self._power_factor if self._power_factor > 0 else 1.0
         return self._load_watts / pf
+
+    def GetVoltage(self) -> float:
+        return self._voltage
+
+    def GetFrequency(self) -> float:
+        return self._frequency
+
+    def SetDemand(self, load_watts: float, power_factor: float):
+        self._load_watts = load_watts
+        self._power_factor = power_factor
 
 
 class ElectricalConductor:
@@ -258,14 +270,23 @@ class DHPBreaker(Breaker):
                 self._charging_time = -1
                 self._charged = True
 
+        PTLPosition = 0
+        TripPosition = 1
+        ClosePosition = 3
+
         if self._control_switch != None:
-            if self._control_switch.get_field_by_id(0).value == 0:
+            if self._control_switch.device_type == "SBMSelector":
+                PTLPosition = -15
+                TripPosition = 0
+                ClosePosition = 2
+
+            if self._control_switch.get_field_by_id(0).value == PTLPosition:
                 self.TripElectrically() #Pull to lock
 
-            if self._control_switch.get_field_by_id(0).value == 1:
+            if self._control_switch.get_field_by_id(0).value == TripPosition:
                 self.TripElectrically()
 
-            if self._control_switch.get_field_by_id(0).value == 3:
+            if self._control_switch.get_field_by_id(0).value == ClosePosition:
                 if self._charged == False or self._closed == True:
                     self._anti_pump = True
 
@@ -291,6 +312,7 @@ class Connection(Breaker):
 class ElectricalSystem(simulation.SimulationModule):
     def __init__(self):
         super().__init__()
+        self._data = simulation.SimulationModuleData()
         self.Conductors: dict[str, ElectricalConductor] = {}
         self.Breakers: dict[str, Breaker] = {}
 
@@ -326,11 +348,7 @@ class ElectricalSystem(simulation.SimulationModule):
         self.Breakers["TR-7-71Output"] = Connection(self.Conductors["TR-7-71"],self.Conductors["71"])
 
         self.Breakers["CB-1-2"] = DHPBreaker(self.Conductors["1"],self.Conductors["2"],False)
-
-        self.COND_P_1A = ElectricalLoad(3600000,4160,1)
-
-        self.Breakers["COND-CB-1A"] = DHPBreaker(self.Conductors["1"],self.COND_P_1A,False)
-
+        
         self.Breakers["CB-S1"].CreateControls("CB-S1")
         self.Breakers["CB-1-7"].CreateControls("CB-1-7")
         self.Breakers["CB-7-1"].CreateControls("CB-7-1")
@@ -339,6 +357,13 @@ class ElectricalSystem(simulation.SimulationModule):
         self.Breakers["CB-7-71"].CreateControls("CB-7-71")
 
         self.SM7_Voltage = Gauge("SM7_Voltage")
+
+        self._data.Breakers = self.Breakers
+        self._data.Conductors = self.Conductors
+
+    def OnRegister(self,world:simulation.SimulationContext) -> None:
+
+        world.SimulationStateRegistry.SetState("ElectricalAC",self._data)
 
     def GetConnectedBreakers(self, conductor: ElectricalConductor) -> list[Breaker]:
         return [
@@ -363,6 +388,11 @@ class ElectricalSystem(simulation.SimulationModule):
     def OnTick(self, world: simulation.SimulationContext, ctx: simulation.TickContext):
         for conductor in self.Conductors.values():
             conductor.ResetState()
+
+        for breaker in self.Breakers.values():
+            if breaker.IsLoadSideLoad():
+                breaker._load_side._voltage = 0.0
+                breaker._load_side._frequency = 0.0
 
         # 2. Seed BFS from all sources inside self.Conductors;
         #    build a spanning tree (depth + parent) to prevent loops and double-counting
@@ -403,7 +433,10 @@ class ElectricalSystem(simulation.SimulationModule):
         for conductor in depth.keys():
             for breaker in self.GetConnectedBreakers(conductor):
                 if breaker.IsAllClosed() and breaker._line_side is conductor and isinstance(breaker._load_side, ElectricalLoad):
-                    conductor.AddTickLoad(breaker._load_side)
+                    load = breaker._load_side
+                    load._voltage = conductor.GetVoltage()
+                    load._frequency = conductor._frequency
+                    conductor.AddTickLoad(load)
 
         # 4. Transfer loads from deepest/downstream conductors up to their parent
         #    in reverse depth order so each load is added at most once per ancestor

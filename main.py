@@ -5,7 +5,7 @@ from server.simulation import simulation
 from server.example import simulation_module
 from simulation.columbia.reactor import Reactor
 from simulation.columbia.rdcs_rpis import RPIS
-from simulation.columbia.fluid import FluidTest as Fluid
+from simulation.columbia.fluid import Fluid
 from simulation.columbia.electrical.electrical_ac import ElectricalSystem
 from simulation.columbia.crd import CRD
 

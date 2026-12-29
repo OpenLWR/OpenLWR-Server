@@ -86,7 +86,7 @@ class SimulationContext:
 
     def Execute(self):
         #execute modules
-        dt = 0
+        dt = self.TickRate
         while self.State != SimulationState.Stopped:
             StartTime = time.perf_counter()
 
@@ -131,6 +131,11 @@ class SimulationContext:
     def Start(self):
         if self.State != SimulationState.Created:
             return
+
+        module:SimulationModule
+
+        for module in self.Modules:
+            module.OnSimulationStart(self)
         
         self.SimulationThread = threading.Thread(target=self.Execute).start()
         self.State = SimulationState.Running
@@ -150,7 +155,7 @@ class SimulationModule:
         self.NextEvalStep = 0
         self.Data = SimulationModuleData()
 
-    def OnModulesLoaded(self, world:SimulationContext): #custom, fired when all modules have loaded
+    def OnSimulationStart(self, world:SimulationContext): #custom, fired when simulation starts
         pass
 
     def OnRegister(self,world:SimulationContext):

@@ -1,7 +1,8 @@
 from server.simulation.simulation import SimulationModule, SimulationContext, TickContext, SimulationModuleData
 from server import devices
 from simulation.device_types import Indicator, SBMSelector, AnnunciatorBoard, Pushbutton
-from simulation.columbia.fluid import Pump, Valve, Header
+from simulation.columbia.fluid import Pump, Valve, Pipe, TankRect, TankCylinder, Header, ElectricalMotor, Atmosphere, FluidRegistry
+from simulation.columbia.electrical.electrical_ac import DHPBreaker
 
 class Indicator(devices.DeviceBase):
     def __init__(self, name: str):
@@ -35,38 +36,56 @@ class CRD(SimulationModule):
 
         devices.REGISTRY.add_device(self.P603_A7)
 
-    def OnModulesLoaded(self, world):
-        super().OnModulesLoaded(world)
+    def OnSimulationStart(self, world):
+        super().OnSimulationStart(world)
+        Registry:FluidRegistry
+        Registry = world.SimulationStateRegistry.GetState("Fluid").REGISTRY
+
+        Registry.register(self.TestPump1,self.HighPointVent,self.TestPump1DischargeValve)
+
+        AcPower = world.SimulationStateRegistry.GetState("ElectricalAC")
+
+        AcPower.Breakers["CRD-CB-1A"] = DHPBreaker(AcPower.Conductors["7"],self.TestMotor1.electrical_load,False,self.CRD_HS_P1A,self.CRD_P1A_OPEN,self.CRD_P1A_CLOSED)
 
     def OnRegister(self,world:SimulationContext) -> None:
 
-        FluidRegistry = world.SimulationStateRegistry.GetState("Fluid").FLUID_REGISTRY
-
-        FluidRegistry.add_node(Header("CRD_Suction",101.6,5000))
-        FluidRegistry.add_node(Header("CRD_Discharge",50.8,10000))
-        FluidRegistry.add_node(Header("Charging_Header",50.8,2000))
-        FluidRegistry.add_node(Header("CRD_Post_FCV",50.8,2000))
-        FluidRegistry.add_node(Header("CRD_Cooling",50.8,2000))
-        FluidRegistry.add_node(Header("CRD_Drive",25.4,2000))
-
-        #Valves
-        FluidRegistry.add_valve(Valve("COND-V-19","CST","CRD_Suction",101.6,100,))
-        FluidRegistry.add_valve(Valve("TEMP_CHARGING","CRD_Discharge","Charging_Header",50.8,100)) #TODO: add "pipe" class which is a full open valve : )
-        FluidRegistry.add_valve(Valve("CRD-FCV-2A","CRD_Discharge","CRD_Post_FCV",38.1,30))
-        FluidRegistry.add_valve(Valve("CRD-V-3","CRD_Post_FCV","CRD_Cooling",38.1,50))
-        FluidRegistry.add_valve(Valve("TEMP_COOLING","CRD_Cooling","RPV",38.1,100))
-        
-
-        #CRD Pumps
-        FluidRegistry.add_pump(Pump("CRD-P-1A","CRD_Suction","CRD_Discharge",200,1450,1800,horsepower=25)) #TODO: grab real hp
-        FluidRegistry.add_pump(Pump("CRD-P-1B","CRD_Suction","CRD_Discharge",200,1450,1800,horsepower=25)) #TODO: grab real hp
+        self.TestTank1 = TankCylinder(5, 7, 100000, True)
+        self.TestTank2 = TankCylinder(5, 7, 100000, False)
+        self.DischargeHeader = Header(0.0508, 5, 0, False)   # starts full of air
+        self.HighPointVent = Valve(0.02, 0)
+        self.Atmosphere = Atmosphere()
+ 
+        self.DischargeHeader.connect_outlet(self.HighPointVent, 0.0508)
+        self.HighPointVent.connect_output(self.Atmosphere)
+ 
+        self.TestMotor1 = ElectricalMotor(1780,4160,60,250)
+        self.TestPump1 = Pump(100, 6894757, self.TestMotor1, 0.0508)
+        self.TestPump1Suction = Pipe(0.1016)
+        self.TestPump1DischargeValve = Valve(0.0508, 0)
+ 
+        self.TestTank1.connect_outlet(self.TestPump1Suction)
+        self.TestPump1.connect_input(self.TestPump1Suction)
+        self.DischargeHeader.connect_inlet(self.TestPump1)
+        self.DischargeHeader.connect_outlet(self.TestPump1DischargeValve)
+        self.TestTank2.connect_inlet(self.TestPump1DischargeValve, 7)
+ 
+        self.header_full = False
+        self.HighPointVent.set_percent_open(100)   # let the air out while filling
 
         world.SimulationStateRegistry.SetState("CRD",self._data)
         
     def OnTick(self,world:SimulationContext,ctx:TickContext) -> None:
         delta = ctx.Delta
 
-        FluidRegistry = world.SimulationStateRegistry.GetState("Fluid").FLUID_REGISTRY
+        if self.HighPointVent.phase == "water":
+            self.HighPointVent.set_percent_open(0)
+            self.TestPump1DischargeValve.set_percent_open(100)
+            print("wotor")
+
+        print(round(self.TestTank1.get_level_m(),1),round(self.TestTank2.get_level_m(),1),round(self.TestPump1DischargeValve.flow_m3s*1000,1))
+        
+
+        """FluidRegistry = world.SimulationStateRegistry.GetState("Fluid").FLUID_REGISTRY
 
         #print(FluidRegistry.valves["CRD-FCV-2A"].get_flow_gpm(), " FCV Flow")
         #print(FluidRegistry.nodes["CRD_Discharge"].get_pressure_psig(), " CRD Discharge press")
@@ -104,7 +123,7 @@ class CRD(SimulationModule):
         self.CRD_P1A_OPEN.set_field_value(0,FluidRegistry.get_pump("CRD-P-1A").running==False)
 
         self.CRD_V3_CLOSED.set_field_value(0,FluidRegistry.get_valve("CRD-V-3").percent_open<100)
-        self.CRD_V3_OPEN.set_field_value(0,FluidRegistry.get_valve("CRD-V-3").percent_open>0)
+        self.CRD_V3_OPEN.set_field_value(0,FluidRegistry.get_valve("CRD-V-3").percent_open>0)"""
 
         
         
