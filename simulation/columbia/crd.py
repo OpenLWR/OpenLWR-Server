@@ -2,7 +2,7 @@ from server.simulation.simulation import SimulationModule, SimulationContext, Ti
 from server import devices
 from simulation.device_types import Indicator, SBMSelector, AnnunciatorBoard, Pushbutton
 from simulation.columbia.fluid import Pump, Valve, Pipe, TankRect, TankCylinder, Header, ElectricalMotor, Atmosphere, FluidRegistry
-from simulation.columbia.electrical.electrical_ac import DHPBreaker
+from simulation.columbia.electrical.electrical_ac import DHPBreaker, MCCBucket
 
 class Indicator(devices.DeviceBase):
     def __init__(self, name: str):
@@ -41,66 +41,58 @@ class CRD(SimulationModule):
         Registry:FluidRegistry
         Registry = world.SimulationStateRegistry.GetState("Fluid").REGISTRY
 
-        Registry.register(self.TestPump1,self.HighPointVent,self.TestPump1DischargeValve)
+        Registry.register(self.CRD_Suction, self.CRD_P_1A,self.CRD_V_3)
 
         AcPower = world.SimulationStateRegistry.GetState("ElectricalAC")
 
-        AcPower.Breakers["CRD-CB-1A"] = DHPBreaker(AcPower.Conductors["7"],self.TestMotor1.electrical_load,False,self.CRD_HS_P1A,self.CRD_P1A_OPEN,self.CRD_P1A_CLOSED)
+        AcPower.Breakers["CRD-CB-1A"] = DHPBreaker(AcPower.Conductors["7"],self.CRD_M_1A.electrical_load,False,self.CRD_HS_P1A,self.CRD_P1A_OPEN,self.CRD_P1A_CLOSED)
+
+        #TODO: real power source, real overcurrent setpoints
+        AcPower.Breakers["CRD-MO-3"] = MCCBucket(AcPower.Conductors["71"],self.CRD_V_M_3.electrical_load,False,overload_setpoint=2.5,disconnect_trip_setpoint=20) #TODO: Contactor
 
     def OnRegister(self,world:SimulationContext) -> None:
 
-        self.TestTank1 = TankCylinder(5, 7, 100000, True)
-        self.TestTank2 = TankCylinder(5, 7, 100000, False)
+        self.CondStorageTankA = TankCylinder(14, 10, 100000, True)
+        self.RPV = TankCylinder(5, 7, 100000, False)
+
+        
         self.DischargeHeader = Header(0.0508, 5, 0, False)   # starts full of air
-        self.HighPointVent = Valve(0.02, 0)
-        self.Atmosphere = Atmosphere()
+        self.SuctionHeader = Header(0.0508, 5, 0, False)
+        #self.HighPointVent = Valve(0.02, 0)
+        #self.Atmosphere = Atmosphere()
  
-        self.DischargeHeader.connect_outlet(self.HighPointVent, 0.0508)
-        self.HighPointVent.connect_output(self.Atmosphere)
+        #self.DischargeHeader.connect_outlet(self.HighPointVent, 0.0508)
+        #self.HighPointVent.connect_output(self.Atmosphere)
+
+        self.CRD_V_M_3 = ElectricalMotor(1780,480,60,1.5)
+        self.CRD_V_3 = Valve(0.0508, 100,self.CRD_V_M_3,300)
  
-        self.TestMotor1 = ElectricalMotor(1780,4160,60,250)
-        self.TestPump1 = Pump(100, 6894757, self.TestMotor1, 0.0508)
-        self.TestPump1Suction = Pipe(0.1016)
-        self.TestPump1DischargeValve = Valve(0.0508, 0)
+        self.CRD_M_1A = ElectricalMotor(1780,4160,60,250)
+        self.CRD_P_1A = Pump(100, 6894757, self.CRD_M_1A, 0.0508)
+        self.CRD_Suction = Pipe(0.1016)
+        self.CRD_P_1A_SuctionIsolation = Valve(0.0508, 100)
  
-        self.TestTank1.connect_outlet(self.TestPump1Suction)
-        self.TestPump1.connect_input(self.TestPump1Suction)
-        self.DischargeHeader.connect_inlet(self.TestPump1)
-        self.DischargeHeader.connect_outlet(self.TestPump1DischargeValve)
-        self.TestTank2.connect_inlet(self.TestPump1DischargeValve, 7)
- 
-        self.header_full = False
-        self.HighPointVent.set_percent_open(100)   # let the air out while filling
+        self.CondStorageTankA.connect_outlet(self.CRD_Suction)
+        self.SuctionHeader.connect_inlet(self.CRD_Suction)
+        self.SuctionHeader.connect_outlet(self.CRD_P_1A_SuctionIsolation)
+        self.CRD_P_1A.connect_input(self.CRD_P_1A_SuctionIsolation)
+        self.CRD_P_1A.connect_output(self.DischargeHeader)
+
+        self.DischargeHeader.connect_inlet(self.CRD_P_1A)
+        self.DischargeHeader.connect_outlet(self.CRD_V_3)
+        self.RPV.connect_inlet(self.CRD_V_3, 0)
 
         world.SimulationStateRegistry.SetState("CRD",self._data)
         
     def OnTick(self,world:SimulationContext,ctx:TickContext) -> None:
         delta = ctx.Delta
 
-        if self.HighPointVent.phase == "water":
-            self.HighPointVent.set_percent_open(0)
-            self.TestPump1DischargeValve.set_percent_open(100)
-            print("wotor")
-
-        print(round(self.TestTank1.get_level_m(),1),round(self.TestTank2.get_level_m(),1),round(self.TestPump1DischargeValve.flow_m3s*1000,1))
-        
-
-        """FluidRegistry = world.SimulationStateRegistry.GetState("Fluid").FLUID_REGISTRY
-
-        #print(FluidRegistry.valves["CRD-FCV-2A"].get_flow_gpm(), " FCV Flow")
-        #print(FluidRegistry.nodes["CRD_Discharge"].get_pressure_psig(), " CRD Discharge press")
-        #print(FluidRegistry.nodes["CRD_Suction"].get_pressure_psig(), " CRD Suction press")
+        AcPower = world.SimulationStateRegistry.GetState("ElectricalAC")
     
-
-        if self.CRD_HS_P1A.get_field_by_id(0).value == 0:
-            FluidRegistry.get_pump("CRD-P-1A").stop()
-        elif self.CRD_HS_P1A.get_field_by_id(0).value  == 2:
-            FluidRegistry.get_pump("CRD-P-1A").start()
-
-        if FluidRegistry.get_pump("CRD-P-1A").running == True:
-            self.P603_A7.set_signal_annunciator_by_string("125VDCLOSS",True)
-        else:
-            self.P603_A7.set_signal_annunciator_by_string("125VDCLOSS",False)
+        #if self.CRD_HS_P1A.get_field_by_id(0).value == 0:
+            #FluidRegistry.get_pump("CRD-P-1A").stop()
+        #elif self.CRD_HS_P1A.get_field_by_id(0).value  == 2:
+            #FluidRegistry.get_pump("CRD-P-1A").start()
 
         if self.P603_ACK.get_field_by_id(0) == True and self.P603_ACK.Debounce == False:
             self.P603_A7.ack_all()
@@ -115,15 +107,16 @@ class CRD(SimulationModule):
             self.P603_RESET.Debounce = False
 
         if self.CRD_HS_V3.get_field_by_id(0).value  == 0:
-            FluidRegistry.get_valve("CRD-V-3").stroke_shut(delta)
+            self.CRD_V_3.direction = -1
+            AcPower.Breakers["CRD-MO-3"].SetCoilDemand(True)
         elif self.CRD_HS_V3.get_field_by_id(0).value  == 2:
-            FluidRegistry.get_valve("CRD-V-3").stroke_open(delta)
+            self.CRD_V_3.direction = 1
+            AcPower.Breakers["CRD-MO-3"].SetCoilDemand(True)
+        else:
+            AcPower.Breakers["CRD-MO-3"].SetCoilDemand(False)
 
-        self.CRD_P1A_CLOSED.set_field_value(0,FluidRegistry.get_pump("CRD-P-1A").running)
-        self.CRD_P1A_OPEN.set_field_value(0,FluidRegistry.get_pump("CRD-P-1A").running==False)
-
-        self.CRD_V3_CLOSED.set_field_value(0,FluidRegistry.get_valve("CRD-V-3").percent_open<100)
-        self.CRD_V3_OPEN.set_field_value(0,FluidRegistry.get_valve("CRD-V-3").percent_open>0)"""
+        self.CRD_V3_CLOSED.set_field_value(0,self.CRD_V_3.get_percent_open()<100)
+        self.CRD_V3_OPEN.set_field_value(0,self.CRD_V_3.get_percent_open()>0)
 
         
         

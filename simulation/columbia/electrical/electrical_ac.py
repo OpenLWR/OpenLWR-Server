@@ -156,9 +156,26 @@ class Breaker:
         self._closed: bool = closed
         self._line_side = line_side
         self._load_side = load_side
+        self._current_amps: float = 0.0
 
     def IsClosed(self) -> bool:
         return self._closed
+
+    def GetCurrent(self) -> float:
+        """Returns the current through the breaker in amps"""
+        return self._current_amps
+
+    def GetSeries(self) -> list["Breaker"]:
+        """Returns all breakers in this series chain, ordered line side to load side"""
+        breaker = self
+        while breaker.IsLineSideBreaker():
+            breaker = breaker._line_side
+
+        chain = [breaker]
+        while breaker.IsLoadSideBreaker():
+            breaker = breaker._load_side
+            chain.append(breaker)
+        return chain
 
     def GetConnections(self):
         breaker = self
@@ -220,6 +237,93 @@ class Breaker:
     def Auxiliary(self,delta:float): #Is executed every tick
         pass
 
+class Contactor(Breaker):
+    def __init__(self, line_side=None, load_side=None, closed: bool = False, control_voltage_rating:float = 480):
+        super().__init__(line_side=line_side, load_side=load_side, closed=closed)
+        self._control_power_voltage = control_voltage_rating
+        self._control_power_undervoltage = control_voltage_rating*0.85
+        self._energize_coil = False
+
+    def SetCoilDemand(self,demand:bool):
+        self._energize_coil = demand
+
+    def Auxiliary(self,_delta:float):
+        if self._energize_coil and self._control_power_voltage > self._control_power_undervoltage:
+            self._closed = True
+        else:
+            self._closed = False
+
+class MCCBucket(Contactor):
+    def __init__(self, line_side=None, load_side=None, closed: bool = False, control_voltage_rating:float = 120, control_voltage_source:ElectricalConductor|None = None, overload_setpoint:float = 25, overload_trip_class:int = 10, disconnect_trip_setpoint:float = 220):
+            super().__init__(line_side=line_side, load_side=load_side, closed=closed)
+            self._control_power_voltage = control_voltage_rating
+            self._control_power_undervoltage = control_voltage_rating*0.85
+            self._energize_coil = False
+
+            self._disconnect_closed = True
+            self._disconnect_tripped = False
+            self._disconnect_trip_setpoint = disconnect_trip_setpoint #usually 8-11x motor FLA
+
+
+            self._overload_tripped = False
+            self._overload_setpoint = overload_setpoint #if 0 then no overload present, this value is usually 125% of FLA
+            self._overload_trip_class = overload_trip_class
+
+            self._control_voltage_source = control_voltage_source
+
+            self._thermal = 0
+
+    def CalculateOverload(self,delta:float):
+        Current = self.GetCurrent()
+
+        if Current > self._overload_setpoint*1.15:
+            multiple = Current / self._overload_setpoint
+            trip_time = self._overload_trip_class * ((6 / multiple) ** 2)
+
+            self._thermal += delta / trip_time
+        else:
+            self._thermal = max(0, self._thermal - (delta / 60))
+
+        if self._thermal >= 1:
+            self._overload_tripped = True
+            print("OL trip")
+
+    def OpenDisconnect(self):
+        if self._disconnect_closed == True or (self._disconnect_closed == False and self._disconnect_tripped):
+            self._disconnect_closed = False
+            self._disconnect_tripped = False
+
+    def TripDisconnect(self):
+        if self._disconnect_closed and self._disconnect_tripped == False:
+            self._disconnect_closed = False
+            self._disconnect_tripped = True
+
+    def CloseDisconnect(self):
+        if self._disconnect_closed == False and self._disconnect_tripped == False:
+            self._disconnect_closed = True
+
+    
+    def Auxiliary(self,delta:float):
+        self._voltage_before_contactor = self._line_side.GetVoltage() if self._disconnect_closed else 0
+
+        if self._control_voltage_source == None:
+            #voltage source is from transformer in bucket
+            #TODO: different way instead of assuming 480v?
+            self._control_power_voltage = self._voltage_before_contactor/4
+        else:
+            self._control_power_voltage = self._control_voltage_source.GetVoltage()
+
+        if self._overload_setpoint != 0:
+            self.CalculateOverload(delta)
+
+        if self.GetCurrent() > self._disconnect_trip_setpoint:
+            print("fault trip")
+            self.TripDisconnect()
+
+        if self._energize_coil and self._control_power_voltage > self._control_power_undervoltage and self._overload_tripped == False and self._disconnect_closed:
+            self._closed = True
+        else:
+            self._closed = False
 
 class DHPBreaker(Breaker):
     def __init__(self, line_side=None, load_side=None, closed: bool = False, control_switch:SBMBreaker|SBMSelector = None, lamp_open:Indicator = None, lamp_closed:Indicator = None):
@@ -338,7 +442,7 @@ class ElectricalSystem(simulation.SimulationModule):
         brk_1 = DHPBreaker(line_side=self.Conductors["dg1"], load_side=None, closed=False)
         brk_2 = DHPBreaker(line_side=brk_1, load_side=self.Conductors["7"], closed=False)
         brk_1._load_side = brk_2
-        
+
         self.Breakers["CB-DG17"] = brk_1
         self.Breakers["CB-7DG1"] = brk_2
 
@@ -348,15 +452,24 @@ class ElectricalSystem(simulation.SimulationModule):
         self.Breakers["TR-7-71Output"] = Connection(self.Conductors["TR-7-71"],self.Conductors["71"])
 
         self.Breakers["CB-1-2"] = DHPBreaker(self.Conductors["1"],self.Conductors["2"],False)
-        
+
         self.Breakers["CB-S1"].CreateControls("CB-S1")
-        self.Breakers["CB-1-7"].CreateControls("CB-1-7")
-        self.Breakers["CB-7-1"].CreateControls("CB-7-1")
+        self.Breakers["CB-1-7"].CreateControls("CB-1_7")
+        self.Breakers["CB-7-1"].CreateControls("CB-7_1")
         self.Breakers["CB-DG17"].CreateControls("CB-DG17")
         self.Breakers["CB-7DG1"].CreateControls("CB-7DG1")
-        self.Breakers["CB-7-71"].CreateControls("CB-7-71")
+        self.Breakers["CB-7-71"].CreateControls("CB-7_71")
 
-        self.SM7_Voltage = Gauge("SM7_Voltage")
+        self.BUS7VOLTS = Gauge("BUS7VOLTS")
+        self.BUS7NORMALAMPS = Gauge("BUS7NORMALAMPS")
+
+        self.BUS71VOLTS = Gauge("BUS71VOLTS")
+        self.BUS71AMPS = Gauge("BUS71AMPS")
+
+        devices.REGISTRY.add_device(self.BUS7VOLTS)
+        devices.REGISTRY.add_device(self.BUS7NORMALAMPS)
+        devices.REGISTRY.add_device(self.BUS71VOLTS)
+        devices.REGISTRY.add_device(self.BUS71AMPS)
 
         self._data.Breakers = self.Breakers
         self._data.Conductors = self.Conductors
@@ -390,6 +503,7 @@ class ElectricalSystem(simulation.SimulationModule):
             conductor.ResetState()
 
         for breaker in self.Breakers.values():
+            breaker._current_amps = 0.0
             if breaker.IsLoadSideLoad():
                 breaker._load_side._voltage = 0.0
                 breaker._load_side._frequency = 0.0
@@ -398,6 +512,7 @@ class ElectricalSystem(simulation.SimulationModule):
         #    build a spanning tree (depth + parent) to prevent loops and double-counting
         depth: dict[ElectricalConductor, int] = {}
         parent: dict[ElectricalConductor, ElectricalConductor | None] = {}
+        parent_breaker: dict[ElectricalConductor, Breaker] = {} #breaker that energized each conductor
         queue: deque[ElectricalConductor] = deque()
 
         for conductor in self.Conductors.values():
@@ -427,16 +542,19 @@ class ElectricalSystem(simulation.SimulationModule):
                     neighbor._frequency = current._frequency
                     depth[neighbor] = depth[current] + 1
                     parent[neighbor] = current
+                    parent_breaker[neighbor] = breaker
                     queue.append(neighbor)
 
         # 3. Attach direct loads on closed load-side breakers to energized conductors
+        load_breakers: list[tuple[Breaker, ElectricalLoad]] = []
         for conductor in depth.keys():
             for breaker in self.GetConnectedBreakers(conductor):
-                if breaker.IsAllClosed() and breaker._line_side is conductor and isinstance(breaker._load_side, ElectricalLoad):
-                    load = breaker._load_side
+                line, load = breaker.GetConnections()
+                if breaker.IsAllClosed() and line is conductor and isinstance(load, ElectricalLoad):
                     load._voltage = conductor.GetVoltage()
                     load._frequency = conductor._frequency
                     conductor.AddTickLoad(load)
+                    load_breakers.append((breaker, load))
 
         # 4. Transfer loads from deepest/downstream conductors up to their parent
         #    in reverse depth order so each load is added at most once per ancestor
@@ -453,6 +571,17 @@ class ElectricalSystem(simulation.SimulationModule):
             scale = 1.0 / num_sources if isinstance(node, Source) else 1.0
             node.CalculateCurrent(load_scale=scale)
 
+            if node in parent_breaker:
+                for breaker in parent_breaker[node].GetSeries():
+                    breaker._current_amps = node.GetCurrent()
+
+        # current through breakers that feed loads directly
+        for breaker, load in load_breakers:
+            if load.GetVoltage() > 0:
+                amps = load.GetApparentPower() / load.GetVoltage() #single phase
+                for series_breaker in breaker.GetSeries():
+                    series_breaker._current_amps = amps
+
         for breaker in self.Breakers.values():
             breaker.Auxiliary(ctx.Delta)
 
@@ -464,4 +593,8 @@ class ElectricalSystem(simulation.SimulationModule):
 
         #print(str(self.Conductors["71"].GetVoltage()) + " SL-71 Voltage")
 
-        self.SM7_Voltage.set_field_value(0,np.double(self.Conductors["7"].GetVoltage()))
+        self.BUS7VOLTS.set_field_value(0,np.double(self.Conductors["7"].GetVoltage()/1000))
+        self.BUS7NORMALAMPS.set_field_value(0,np.double(self.Breakers["CB-7-1"].GetCurrent()/1000))
+
+        self.BUS71VOLTS.set_field_value(0,np.double(self.Conductors["71"].GetVoltage()))
+        self.BUS71AMPS.set_field_value(0,np.double(self.Breakers["CB-7-71"].GetCurrent()))

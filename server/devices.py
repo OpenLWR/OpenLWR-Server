@@ -94,6 +94,9 @@ class DeviceRegistry:
             cls._instance._devices = {}
         return cls._instance
 
+    def get_devices(self) -> list[DeviceBase]:
+        return list(self._devices.values())
+
     def get_device(self, device_id: np.ulonglong) -> Optional[DeviceBase]:
         device_id = np.ulonglong(device_id)
 

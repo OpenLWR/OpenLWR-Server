@@ -505,21 +505,48 @@ def _simulate(pipes, delta: float):
                 t._trial_pressure = t._frozen_level = None
 
 class Valve(Pipe):
-    def __init__(self, diameter: float, percent_open: float = 100.0):
+    prime_mover: PrimeMover | None
+    rotations_required: float
+    load_percent = 50.0  # torque needed to turn the stem, percent of motor rating
+
+    def __init__(self, diameter: float, percent_open: float = 100.0,
+                 prime_mover: PrimeMover | None = None, rotations_required: float = 1):
+        """rotations_required is the number of motor revolutions from fully closed
+        to fully open, so stroke time follows from motor speed."""
         super().__init__(diameter)
         self.set_percent_open(percent_open)
+        self.prime_mover = prime_mover
+        self.rotations_required = rotations_required
+        self.direction = 1  # which way the mover drives: 1 opens, -1 closes
 
     def set_percent_open(self, percent_open: float):
         """0 to 100"""
         self.percent_open = min(max(percent_open, 0.0), 100.0)
 
+    def get_percent_open(self) -> float:
+        return self.percent_open
+
     def flow_area(self):
         return self.area_m2 * self.percent_open / 100.0
+
+    def update_drive(self, delta: float):
+        """Turn the stem. Does nothing without a prime mover."""
+        if self.prime_mover is None:
+            return
+        # driving into the end of travel locks the shaft, which stalls a motor
+        at_end = self.percent_open >= 100 if self.direction > 0 else self.percent_open <= 0
+        self.prime_mover.update(delta, self.load_percent, constant_torque=True, locked=at_end)
+        if at_end:
+            return
+        turns = self.prime_mover.GetSpeed(self.load_percent) * delta / 60
+        self.set_percent_open(self.percent_open
+                              + self.direction * 100 * turns / self.rotations_required)
 
 class PrimeMover:
     rated_speed: float = 1800.0
 
-    def update(self, delta: float, percent_load: float):
+    def update(self, delta: float, percent_load: float,
+               constant_torque: bool = False, locked: bool = False):
         pass
 
     def GetSpeed(self, percent_load: float):
@@ -594,27 +621,35 @@ class ElectricalMotor(PrimeMover):
             per_unit = self.BREAKDOWN_TORQUE + x * (self.LOCKED_TORQUE - self.BREAKDOWN_TORQUE)
         return per_unit * self.rated_torque * self._flux() ** 2
 
-    def update(self, delta: float, percent_load: float):
+    def update(self, delta: float, percent_load: float,
+               constant_torque: bool = False, locked: bool = False):
+        """constant_torque is for a valve actuator: load doesn't vary with speed,
+        and its gearing holds position without power. locked means a jammed shaft."""
         # the breaker sets these, and both are 0 while it is open
         self.voltage = self.electrical_load.GetVoltage()
         self.frequency = self.electrical_load.GetFrequency()
         energized = self.voltage > 0 and self.frequency > 0
         full_load = self.rated_torque * percent_load / 100
 
-        steps = max(1, math.ceil(delta / 0.005))  # small steps keep this stable
-        dt = delta / steps
-        for _ in range(steps):
+        def load_at(omega):
+            speed_factor = 1 if constant_torque else (omega / self.rated_omega) ** 2
             # 3% of rated torque is friction and windage
-            load = full_load * (self.omega / self.rated_omega) ** 2 + 0.03 * self.rated_torque
-            drive = self.torque(self.omega) if energized else 0.0
-            self.omega = max(self.omega + (drive - load) / self.inertia * dt, 0.0)
+            return full_load * speed_factor + 0.03 * self.rated_torque
+
+        if locked or (constant_torque and not energized):
+            self.omega = 0.0
+        else:
+            steps = max(1, math.ceil(delta / 0.005))  # small steps keep this stable
+            dt = delta / steps
+            for _ in range(steps):
+                drive = self.torque(self.omega) if energized else 0.0
+                self.omega = max(self.omega + (drive - load_at(self.omega)) / self.inertia * dt, 0.0)
 
         self.speed = self.omega * 60 / (2 * math.pi)
         self._update_electrical(energized)
-        load = full_load * (self.omega / self.rated_omega) ** 2 + 0.03 * self.rated_torque
-        self.stalled = (energized
-                        and self.omega < self._sync_omega() * (1 - self._breakdown_slip())
-                        and self.torque(self.omega) <= load * 1.001)
+        self.stalled = energized and (locked or (
+            self.omega < self._sync_omega() * (1 - self._breakdown_slip())
+            and self.torque(self.omega) <= load_at(self.omega) * 1.001))
 
     def _update_electrical(self, energized):
         if not energized:
@@ -731,6 +766,6 @@ class Fluid(SimulationModule):
             ends = self._data.REGISTRY.get_line_ends()
             for end in ends:
                 for pipe in end._line():
-                    if isinstance(pipe, Pump):
+                    if isinstance(pipe, (Pump, Valve)):
                         pipe.update_drive(delta)
             _simulate(ends, delta)

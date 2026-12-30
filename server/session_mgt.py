@@ -192,23 +192,34 @@ class SessionManager:
         
 
     def BroadcastUBC(self,tick_context):
-        #broadcast dirty devices
+        clients = []
+        for ses in list(self.SessionRegistry.GetAll().values()):
+            ubc = ses.UbcSession
+            if ubc and ubc.State == SessionState.Active:
+                clients.append(ubc)
+
+        #Send all device states for new clients
+        new_clients = [c for c in clients if c.NeedsSync]
+        if new_clients:
+            snapshot = [ubc_communication.CreatePayloadFromDevice(d)
+                        for d in devices.REGISTRY.get_devices()]
+            for client in new_clients:
+                for payload in snapshot:
+                    client.Send(ubc_communication.CreateMessage(client.SessionId, tick_context.TickIndex, [payload]))
+                client.NeedsSync = False
+
+        #Normal dirty updates
         dirty = devices.REGISTRY.get_dirty_devices()
         if not dirty:
             return
 
         payloads = []
         for device in dirty:
-            payload = ubc_communication.CreatePayloadFromDevice(device)
-            payloads.append(payload)
+            payloads.append(ubc_communication.CreatePayloadFromDevice(device))
             device.clear_dirty()
 
-        Sessions = self.SessionRegistry.GetAll()
-        for SessionN in Sessions:
-            Ses = Sessions[SessionN]
-            if Ses.UbcSession and Ses.UbcSession.State == SessionState.Active:
-                msg = ubc_communication.CreateMessage(Ses.UbcSession.SessionId, tick_context.TickIndex, payloads)
-                Ses.UbcSession.Send(msg)
+        for client in clients:
+            client.Send(ubc_communication.CreateMessage(client.SessionId, tick_context.TickIndex, payloads))
 
     def Process(self):
         #REC
@@ -312,6 +323,7 @@ class Connection:
 class UbcConnection(Connection):
     def __init__(self,SessionId:np.uint32,MinorVersion:np.uint32,State:SessionState,ClientAddress:tuple):
         super().__init__(SessionId,MinorVersion,State,ClientAddress)
+        self.NeedsSync = True
 
     def Subscribe(connection:Connection):
         pass
