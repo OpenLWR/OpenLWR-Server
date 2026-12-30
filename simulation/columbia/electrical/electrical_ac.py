@@ -423,14 +423,21 @@ class ElectricalSystem(simulation.SimulationModule):
         self.Conductors["ashe250"] = Source(4160,0.0040)
         self.Conductors["1"] = Bus(4160,0.0040)
         self.Conductors["2"] = Bus(4160,0.0040)
+        self.Conductors["3"] = Bus(4160,0.0040)
 
         self.Conductors["dg1"] = Source(4160,0)
         self.Conductors["7"] = Bus(4160)
 
+        self.Conductors["dg2"] = Source(4160,0)
+        self.Conductors["8"] = Bus(4160)
+
         self.Conductors["71"] = Bus(480,0.0040)
+
+        self.Conductors["81"] = Bus(480,0.0040)
 
         self.Breakers["CB-S1"] = DHPBreaker(self.Conductors["ashe250"],self.Conductors["1"],True)
         self.Breakers["CB-S2"] = DHPBreaker(self.Conductors["ashe250"],self.Conductors["2"],True)
+        self.Breakers["CB-S3"] = DHPBreaker(self.Conductors["ashe250"],self.Conductors["3"],True)
 
         brk_1 = DHPBreaker(line_side=self.Conductors["1"], load_side=None, closed=True)
         brk_2 = DHPBreaker(line_side=brk_1, load_side=self.Conductors["7"], closed=True)
@@ -451,6 +458,25 @@ class ElectricalSystem(simulation.SimulationModule):
         self.Breakers["CB-7-71"] = DHPBreaker(self.Conductors["7"],self.Conductors["TR-7-71"],True)
         self.Breakers["TR-7-71Output"] = Connection(self.Conductors["TR-7-71"],self.Conductors["71"])
 
+        brk_1 = DHPBreaker(line_side=self.Conductors["3"], load_side=None, closed=True)
+        brk_2 = DHPBreaker(line_side=brk_1, load_side=self.Conductors["8"], closed=True)
+        brk_1._load_side = brk_2
+
+        self.Breakers["CB-3-8"] = brk_1
+        self.Breakers["CB-8-3"] = brk_2
+
+        brk_1 = DHPBreaker(line_side=self.Conductors["dg2"], load_side=None, closed=False)
+        brk_2 = DHPBreaker(line_side=brk_1, load_side=self.Conductors["8"], closed=False)
+        brk_1._load_side = brk_2
+
+        self.Breakers["CB-DG28"] = brk_1
+        self.Breakers["CB-8DG2"] = brk_2
+
+        self.Conductors["TR-8-81"] = Transformer(4160, 0, ratio=0.115384615) #4160 to 480
+
+        self.Breakers["CB-8-81"] = DHPBreaker(self.Conductors["8"],self.Conductors["TR-8-81"],True)
+        self.Breakers["TR-8-81Output"] = Connection(self.Conductors["TR-8-81"],self.Conductors["81"])
+
         self.Breakers["CB-1-2"] = DHPBreaker(self.Conductors["1"],self.Conductors["2"],False)
 
         self.Breakers["CB-S1"].CreateControls("CB-S1")
@@ -460,16 +486,36 @@ class ElectricalSystem(simulation.SimulationModule):
         self.Breakers["CB-7DG1"].CreateControls("CB-7DG1")
         self.Breakers["CB-7-71"].CreateControls("CB-7_71")
 
+        self.Breakers["CB-S2"].CreateControls("CB-S2")
+
+        self.Breakers["CB-S3"].CreateControls("CB-S3")
+        self.Breakers["CB-3-8"].CreateControls("CB-3_8")
+        self.Breakers["CB-8-3"].CreateControls("CB-8_3")
+        self.Breakers["CB-DG28"].CreateControls("CB-DG28")
+        self.Breakers["CB-8DG2"].CreateControls("CB-8DG2")
+        self.Breakers["CB-8-81"].CreateControls("CB-8_81")
+
         self.BUS7VOLTS = Gauge("BUS7VOLTS")
         self.BUS7NORMALAMPS = Gauge("BUS7NORMALAMPS")
 
         self.BUS71VOLTS = Gauge("BUS71VOLTS")
         self.BUS71AMPS = Gauge("BUS71AMPS")
 
+        self.BUS8VOLTS = Gauge("BUS8VOLTS")
+        self.BUS8NORMALAMPS = Gauge("BUS8NORMALAMPS")
+
+        self.BUS81VOLTS = Gauge("BUS81VOLTS")
+        self.BUS81AMPS = Gauge("BUS81AMPS")
+
         devices.REGISTRY.add_device(self.BUS7VOLTS)
         devices.REGISTRY.add_device(self.BUS7NORMALAMPS)
         devices.REGISTRY.add_device(self.BUS71VOLTS)
         devices.REGISTRY.add_device(self.BUS71AMPS)
+
+        devices.REGISTRY.add_device(self.BUS8VOLTS)
+        devices.REGISTRY.add_device(self.BUS8NORMALAMPS)
+        devices.REGISTRY.add_device(self.BUS81VOLTS)
+        devices.REGISTRY.add_device(self.BUS81AMPS)
 
         self._data.Breakers = self.Breakers
         self._data.Conductors = self.Conductors
@@ -598,3 +644,9 @@ class ElectricalSystem(simulation.SimulationModule):
 
         self.BUS71VOLTS.set_field_value(0,np.double(self.Conductors["71"].GetVoltage()))
         self.BUS71AMPS.set_field_value(0,np.double(self.Breakers["CB-7-71"].GetCurrent()))
+
+        self.BUS8VOLTS.set_field_value(0,np.double(self.Conductors["8"].GetVoltage()/1000))
+        self.BUS8NORMALAMPS.set_field_value(0,np.double(self.Breakers["CB-8-3"].GetCurrent()/1000))
+
+        self.BUS81VOLTS.set_field_value(0,np.double(self.Conductors["81"].GetVoltage()))
+        self.BUS81AMPS.set_field_value(0,np.double(self.Breakers["CB-8-81"].GetCurrent()))
