@@ -248,7 +248,7 @@ class SessionManager:
                 print(f"player move from {data.session_id}: {move}")
 
                 for session in self.SessionRegistry.GetAll().values():
-                    if not session is Session and session.RecSession.State == SessionState.Active:
+                    if not session is Session and session.UecSession != None:
                         session.UecSession.Send(player_communication.UECPlayerUpdateFromMove(session.UecSession.SessionId, Session.RecSession.SessionId, move))
         pass
 
