@@ -9,7 +9,7 @@ package dose.proto.ext.player;
 message RECPlayerUpdate {// sent even for nonvisible players
 	uint32 player_id = 1;
 	optional string player_name = 2;
-	optional bool offline = 3; // mark as disconnected if true
+	bool offline = 3; // mark as disconnected if true
 	optional bool nonvisible = 4; // true if f.e. they're in a different area (if we have those)
 }
 
@@ -20,7 +20,6 @@ message UECPlayerUpdate {// sent only for visible players
 	optional float x = 2;
 	optional float y = 3;
 	optional float z = 4;
-	optional float pitch = 5; // radians, -pi/2 to pi/2 (inclusive)
 	optional float yaw = 6; // radians, -pi to pi (inclusive)
 }
 
@@ -30,4 +29,5 @@ message UECPlayerMove {
 	float x = 2;
 	float y = 3;
 	float z = 4;
+        float yaw = 5;
 }

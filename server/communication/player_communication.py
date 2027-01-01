@@ -19,6 +19,7 @@ def UECPlayerUpdateFromMove(uec_session_id, player_id, player_move):
     msg.x = player_move.x
     msg.y = player_move.y
     msg.z = player_move.z
+    msg.yaw = player_move.yaw
 
     return uec_communication.CreateUECMessage(uec_session_id, 0x00000100, msg.SerializeToString())
     

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cplayer.proto\x12\x15\x64ose.proto.ext.player\"\x98\x01\n\x0fRECPlayerUpdate\x12\x11\n\tplayer_id\x18\x01 \x01(\r\x12\x18\n\x0bplayer_name\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x14\n\x07offline\x18\x03 \x01(\x08H\x01\x88\x01\x01\x12\x17\n\nnonvisible\x18\x04 \x01(\x08H\x02\x88\x01\x01\x42\x0e\n\x0c_player_nameB\n\n\x08_offlineB\r\n\x0b_nonvisible\"\x9e\x01\n\x0fUECPlayerUpdate\x12\x11\n\tplayer_id\x18\x01 \x01(\r\x12\x0e\n\x01x\x18\x02 \x01(\x02H\x00\x88\x01\x01\x12\x0e\n\x01y\x18\x03 \x01(\x02H\x01\x88\x01\x01\x12\x0e\n\x01z\x18\x04 \x01(\x02H\x02\x88\x01\x01\x12\x12\n\x05pitch\x18\x05 \x01(\x02H\x03\x88\x01\x01\x12\x10\n\x03yaw\x18\x06 \x01(\x02H\x04\x88\x01\x01\x42\x04\n\x02_xB\x04\n\x02_yB\x04\n\x02_zB\x08\n\x06_pitchB\x06\n\x04_yaw\"0\n\rUECPlayerMove\x12\t\n\x01x\x18\x02 \x01(\x02\x12\t\n\x01y\x18\x03 \x01(\x02\x12\t\n\x01z\x18\x04 \x01(\x02\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cplayer.proto\x12\x15\x64ose.proto.ext.player\"\x87\x01\n\x0fRECPlayerUpdate\x12\x11\n\tplayer_id\x18\x01 \x01(\r\x12\x18\n\x0bplayer_name\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x0f\n\x07offline\x18\x03 \x01(\x08\x12\x17\n\nnonvisible\x18\x04 \x01(\x08H\x01\x88\x01\x01\x42\x0e\n\x0c_player_nameB\r\n\x0b_nonvisible\"\x80\x01\n\x0fUECPlayerUpdate\x12\x11\n\tplayer_id\x18\x01 \x01(\r\x12\x0e\n\x01x\x18\x02 \x01(\x02H\x00\x88\x01\x01\x12\x0e\n\x01y\x18\x03 \x01(\x02H\x01\x88\x01\x01\x12\x0e\n\x01z\x18\x04 \x01(\x02H\x02\x88\x01\x01\x12\x10\n\x03yaw\x18\x06 \x01(\x02H\x03\x88\x01\x01\x42\x04\n\x02_xB\x04\n\x02_yB\x04\n\x02_zB\x06\n\x04_yaw\"=\n\rUECPlayerMove\x12\t\n\x01x\x18\x02 \x01(\x02\x12\t\n\x01y\x18\x03 \x01(\x02\x12\t\n\x01z\x18\x04 \x01(\x02\x12\x0b\n\x03yaw\x18\x05 \x01(\x02\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,9 +32,9 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'player_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_RECPLAYERUPDATE']._serialized_start=40
-  _globals['_RECPLAYERUPDATE']._serialized_end=192
-  _globals['_UECPLAYERUPDATE']._serialized_start=195
-  _globals['_UECPLAYERUPDATE']._serialized_end=353
-  _globals['_UECPLAYERMOVE']._serialized_start=355
-  _globals['_UECPLAYERMOVE']._serialized_end=403
+  _globals['_RECPLAYERUPDATE']._serialized_end=175
+  _globals['_UECPLAYERUPDATE']._serialized_start=178
+  _globals['_UECPLAYERUPDATE']._serialized_end=306
+  _globals['_UECPLAYERMOVE']._serialized_start=308
+  _globals['_UECPLAYERMOVE']._serialized_end=369
 # @@protoc_insertion_point(module_scope)
