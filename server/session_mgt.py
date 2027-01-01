@@ -10,6 +10,7 @@ import server.protocols.uec_pb2 as uec_proto
 import server.protocols.player_pb2 as ext_player_proto
 from server.communication.rec_communication import RecCommunication,RecStatus
 from server.communication.ubc_communication import UbcCommunication
+import server.communication.player_communication as player_communication
 import config
 import time
 from events import Events
@@ -80,6 +81,11 @@ class SessionManager:
                     ClientSession.RecSession.MinorVersion = recmessage.handshake.client_minor_version
 
                     ClientSession.RecSession.State = SessionState.Active #declare connection active
+
+                    for session in self.SessionRegistry.GetAll().values():
+                        if not session is ClientSession and session.RecSession.State == SessionState.Active:
+                            client.Send(player_communication.CreateRECPlayerUpdate(session.RecSession.SessionId, session.Username, False, False))
+                            session.RecSession.Send(player_communication.CreateRECPlayerUpdate(client.SessionId, ClientSession.Username, False, False))
                 else:  #if we reject them, we just delete their session
                     self.SessionRegistry.Remove(self.SessionRegistry.Find(address).RecSession.SessionId)
 
@@ -240,6 +246,10 @@ class SessionManager:
             case 0x00000100:
                 move = ext_player_proto.UECPlayerMove.FromString(data.payload)
                 print(f"player move from {data.session_id}: {move}")
+
+                for session in self.SessionRegistry.GetAll().values():
+                    if not session is Session and session.RecSession.State == SessionState.Active:
+                        session.UecSession.Send(player_communication.UECPlayerUpdateFromMove(session.UecSession.SessionId, Session.RecSession.SessionId, move))
         pass
 
     def ProcessHeartbeatUEC(self,Heartbeat,address):
@@ -346,6 +356,7 @@ class SessionManager:
         
     def ProcessUEC(self):
         data,addr = self.SocketUec.recvfrom(1024)
+        print(addr)
         anymsg = any.Any.FromString(data)
         print(anymsg.TypeName())
         hb = common_proto.Heartbeat()
@@ -462,7 +473,7 @@ class UnregisteredConnection:
         self.LastHeartbeatTime = time.time()
 
 class Session:
-    def __init__(self,RecSession:Connection,UbcSession:Connection=None,UecSession:Connection=None,Username:str="Test"):
+    def __init__(self,RecSession:RecConnection,UbcSession:UbcConnection=None,UecSession:UecConnection=None,Username:str="Test"):
         self.RecSession = RecSession
         self.UbcSession = UbcSession
         self.UecSession = UecSession
