@@ -136,6 +136,8 @@ class SimulationContext:
 
         for module in self.Modules:
             module.OnSimulationStart(self)
+
+        print("> Simulation load ended, starting the simulation")
         
         self.SimulationThread = threading.Thread(target=self.Execute).start()
         self.State = SimulationState.Running

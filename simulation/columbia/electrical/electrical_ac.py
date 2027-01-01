@@ -302,6 +302,17 @@ class MCCBucket(Contactor):
         if self._disconnect_closed == False and self._disconnect_tripped == False:
             self._disconnect_closed = True
 
+    def ClosedIndicator(self) -> bool:
+        if self._closed and self._control_power_voltage > self._control_power_undervoltage:
+            return True
+
+        return False
+
+    def OpenIndicator(self) -> bool:
+        if self._closed == False and self._control_power_voltage > self._control_power_undervoltage:
+            return True
+    
+        return False
     
     def Auxiliary(self,delta:float):
         self._voltage_before_contactor = self._line_side.GetVoltage() if self._disconnect_closed else 0
