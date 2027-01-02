@@ -4,6 +4,7 @@ from events import Events
 import time
 import threading
 import pickle
+from server import devices
 from pathlib import Path
 
 class SimulationState(Enum):
@@ -37,21 +38,36 @@ class SimulationStateRegistry:
             name = str(time.time())
 
         save_path = Path(f"saves/{name}.pkl")
+        save_path_devices = Path(f"saves/{name}_devices.pkl")
 
 
         with open(save_path, "wb") as outp:
 
             pickle.dump(self._stateRegistry,outp)
 
+        with open(save_path_devices, "wb") as outp:
+        
+            pickle.dump(devices.REGISTRY._devices,outp)
+
     def Load(self,name):
         #maybe include something mentioning to only open saves you trust? Pickle has some vulnerabilities iirc
 
         load_path = Path(f"saves/{name}.pkl")
+        load_path_devices = Path(f"saves/{name}_devices.pkl")
+
+        simulation_state_load : SimulationStateRegistry
+        device_state_load : devices.DeviceRegistry
 
         with open(load_path, "rb") as inp:
-            test = pickle.load(inp)
-            print("loaded")
-            self._stateRegistry = test
+
+            simulation_state_load = pickle.load(inp)
+
+        with open(load_path_devices, "rb") as inp:
+
+            device_state_load = pickle.load(inp)
+
+        self._stateRegistry = simulation_state_load
+        devices.REGISTRY._devices = device_state_load
 
 class SimulationContext:
     def __init__(self):
@@ -70,7 +86,7 @@ class SimulationContext:
 
     def Execute(self):
         #execute modules
-        dt = 0
+        dt = self.TickRate
         while self.State != SimulationState.Stopped:
             StartTime = time.perf_counter()
 
@@ -115,6 +131,13 @@ class SimulationContext:
     def Start(self):
         if self.State != SimulationState.Created:
             return
+
+        module:SimulationModule
+
+        for module in self.Modules:
+            module.OnSimulationStart(self)
+
+        print("> Simulation load ended, starting the simulation")
         
         self.SimulationThread = threading.Thread(target=self.Execute).start()
         self.State = SimulationState.Running
@@ -134,7 +157,7 @@ class SimulationModule:
         self.NextEvalStep = 0
         self.Data = SimulationModuleData()
 
-    def OnModulesLoaded(self, world:SimulationContext): #custom, fired when all modules have loaded
+    def OnSimulationStart(self, world:SimulationContext): #custom, fired when simulation starts
         pass
 
     def OnRegister(self,world:SimulationContext):
