@@ -446,7 +446,7 @@ class DECSystem(SimulationModule):
 
         #DEH Display updates
 
-        self.DEH_HMI.update(DEC_Logic.pressure_demand,
+        self.DEH_HMI.update(DEC_Logic.tp_demand,
                             DEC_Logic.throttle_pressure,
                             0,
                             0,
