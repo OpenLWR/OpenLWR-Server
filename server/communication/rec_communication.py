@@ -58,8 +58,10 @@ class RecCommunication:
 
         return def_message
 
-    def CreateRecEvent(self,data:bytes):
+    def CreateRecEvent(self,event_type,device_id,data:bytes):
         msg = rec_proto.RECEvent()
+        msg.event_type = event_type
+        msg.source_device = device_id
         msg.data = data
 
         def_message = self.CreateDefaultRecMessage(rec_proto.RECMessageType.REC_EVENT)

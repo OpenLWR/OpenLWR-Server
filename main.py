@@ -44,6 +44,7 @@ def main():
 
     #this is a lot of threads?
     threading.Thread(target=SessionManagerProcessUBC, args=(session_mgr,)).start()
+    threading.Thread(target=SessionManagerProcessUEC, args=(session_mgr,)).start()
     threading.Thread(target=SessionManagerProcess, args=(session_mgr,)).start()
     threading.Thread(target=SessionManagerNonYeilding, args=(session_mgr,)).start()
 
@@ -60,6 +61,9 @@ def SessionManagerProcess(session_mgr:session_mgt.SessionManager):
 def SessionManagerProcessUBC(session_mgr:session_mgt.SessionManager):
     while True:
         session_mgr.ProcessUBC()
+def SessionManagerProcessUEC(session_mgr:session_mgt.SessionManager):
+    while True:
+        session_mgr.ProcessUEC()
 
 
 if __name__ == '__main__':
